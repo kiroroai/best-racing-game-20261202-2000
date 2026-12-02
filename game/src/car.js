@@ -6,26 +6,44 @@
 // Because grip always pulls velocity back to the heading, the car can drift
 // without ever spinning into donuts.
 
-import { nearestOnTrack, TRACK_HALF } from './track.js';
+import { nearestOnTrack, TRACK_HALF, inBrakingZone } from './track.js';
 
 export const CAR_LENGTH = 46;
 export const CAR_WIDTH = 24;
 
-const ACCEL = 620; // world units per second squared
+// One handling profile per car. The player keeps the v1 numbers; rivals get
+// theirs from rivals.js, so cars that look different also drive different:
+// a grippy car carries speed through corners, a fast car wins the straights.
+const DEFAULT_PROFILE = {
+  topSpeed: 560,
+  accel: 620,
+  grip: 8.0,
+  steerRate: 2.6,
+  driftGrip: 2.4,
+  length: CAR_LENGTH,
+  width: CAR_WIDTH,
+  body: 'rally',
+};
+
 const BRAKE = 900;
 const REVERSE_ACCEL = 320;
-const TOP_SPEED = 560;
 const REVERSE_TOP = 180;
 const DRAG = 0.55; // per second, rolling drag
 const OFFTRACK_DRAG = 2.4; // sand and dirt bite hard
-const STEER_RATE = 2.6; // radians per second at full lock
-const GRIP = 8.0; // per second, how fast velocity aligns to the nose
-const DRIFT_GRIP = 2.4; // grip while sliding: low enough to feel, high enough to hold
 
 export class Car {
-  constructor(color, roofColor) {
+  constructor(color, roofColor, profile = {}) {
     this.color = color;
     this.roofColor = roofColor;
+    const p = { ...DEFAULT_PROFILE, ...profile };
+    this.topSpeed = p.topSpeed;
+    this.accel = p.accel;
+    this.grip = p.grip;
+    this.steerRate = p.steerRate;
+    this.driftGrip = p.driftGrip;
+    this.length = p.length;
+    this.width = p.width;
+    this.body = p.body;
     this.x = 0;
     this.y = 0;
     this.angle = 0;
@@ -38,6 +56,9 @@ export class Car {
     this.offTrack = false;
     this.skidding = false;
     this.drifting = false;
+    this.braking = false; // brake pedal down at speed: brake glow shows
+    this.lockup = false; // wheels locked (rival mistake): smoke and marks
+    this.cleanEntry = 0; // seconds of grip bonus from braking in a zone
     this.distanceDriven = 0;
     this._prevWheels = null;
   }
@@ -67,15 +88,26 @@ export class Car {
     let fwd = this.vx * fx + this.vy * fy;
     let lat = this.vx * -fy + this.vy * fx;
 
-    if (input.throttle > 0) fwd += ACCEL * input.throttle * dt;
+    if (input.throttle > 0) fwd += this.accel * input.throttle * dt;
     if (input.brake > 0) {
-      if (fwd > 20) fwd -= BRAKE * input.brake * dt;
+      // Locked wheels slide: a locked tyre brakes with kinetic friction,
+      // far less than rolling grip, so a locked-up car keeps sliding
+      // forward instead of stopping dead — that is why a lock-up runs wide.
+      const brakePower = this.lockup ? BRAKE * 0.45 : BRAKE;
+      if (fwd > 20) fwd -= brakePower * input.brake * dt;
       else fwd -= REVERSE_ACCEL * input.brake * dt;
     }
+    // Braking in a braking zone, at speed, is a clean entry: the car holds
+    // its line through the corner that follows, so braking early pays.
+    this.braking = input.brake > 0 && fwd > 20;
+    if (this.braking && fwd > 300 && inBrakingZone(this.trackDistance)) {
+      this.cleanEntry = 1.2;
+    }
+    if (this.cleanEntry > 0) this.cleanEntry -= dt;
     // Rolling drag, stronger off the asphalt.
     const drag = this.offTrack ? OFFTRACK_DRAG : DRAG;
     fwd -= fwd * drag * dt;
-    if (fwd > TOP_SPEED) fwd = TOP_SPEED;
+    if (fwd > this.topSpeed) fwd = this.topSpeed;
     if (fwd < -REVERSE_TOP) fwd = -REVERSE_TOP;
     // Commit the engine and drag back into the velocity vector before the
     // heading turns: without this line the throttle would be thrown away.
@@ -84,7 +116,7 @@ export class Car {
 
     // Steering bites only while moving, and less at very high speed.
     const speedFactor = Math.min(1, Math.abs(fwd) / 220);
-    const steerAuthority = STEER_RATE * speedFactor * (fwd >= 0 ? 1 : -1);
+    const steerAuthority = this.steerRate * speedFactor * (fwd >= 0 ? 1 : -1);
     const wasDrifting = this.drifting;
     this.drifting = Math.abs(input.steer) > 0.75 && Math.abs(fwd) > 300;
     if (this.drifting) {
@@ -97,12 +129,14 @@ export class Car {
 
     // Grip pulls the sideways slide back toward the nose. Recompute the
     // split against the new heading first, so the turn itself does not
-    // invent or destroy speed.
+    // invent or destroy speed. A clean entry (braked in the zone) grips
+    // harder through the corner that follows.
     const gx = Math.cos(this.angle);
     const gy = Math.sin(this.angle);
     fwd = this.vx * gx + this.vy * gy;
     lat = this.vx * -gy + this.vy * gx;
-    const grip = this.drifting ? DRIFT_GRIP : GRIP;
+    const baseGrip = this.drifting ? this.driftGrip : this.grip;
+    const grip = this.cleanEntry > 0 ? baseGrip * 1.35 : baseGrip;
     lat *= Math.exp(-grip * dt);
     this.vx = gx * fwd + -gy * lat;
     this.vy = gy * fwd + gx * lat;
@@ -119,9 +153,11 @@ export class Car {
     this.offTrack = near.offTrack;
     if (this.offTrack && Math.abs(fwd) > 120) events.dust = true;
     if (this.offTrack && fwd > 240) fwd -= 260 * dt;
-    // A real slide: sideways speed high while moving fast.
-    this.skidding = this.drifting && Math.abs(lat) > 90;
+    // A real slide: sideways speed high while moving fast. Locked wheels
+    // under hard braking leave marks too — that is what a lock-up looks like.
+    this.skidding = (this.drifting && Math.abs(lat) > 90) || (this.braking && fwd > 260);
     if (this.skidding) events.skid = true;
+    if (this.lockup && fwd > 120) events.dust = true;
     return events;
   }
 
@@ -134,7 +170,7 @@ export class Car {
   rearAxle() {
     const bx = Math.cos(this.angle);
     const by = Math.sin(this.angle);
-    return [this.x - bx * 16, this.y - by * 16];
+    return [this.x - bx * (this.length / 2 - 7), this.y - by * (this.length / 2 - 7)];
   }
 
   // Both rear wheels, so a slide leaves two parallel marks like a real car.
@@ -143,9 +179,11 @@ export class Car {
     const by = Math.sin(this.angle);
     const px = -by;
     const py = bx;
+    const back = this.length / 2 - 7;
+    const half = this.width / 2 - 3;
     return [
-      [this.x - bx * 16 + px * 9, this.y - by * 16 + py * 9],
-      [this.x - bx * 16 - px * 9, this.y - by * 16 - py * 9],
+      [this.x - bx * back + px * half, this.y - by * back + py * half],
+      [this.x - bx * back - px * half, this.y - by * back - py * half],
     ];
   }
 }

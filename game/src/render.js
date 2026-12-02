@@ -5,7 +5,7 @@
 // dusk sand, cream lines, and one burnt-orange accent reserved for the
 // player's car. No blue-purple gradient anywhere.
 
-import { track, WORLD_W, WORLD_H, TRACK_HALF, START_DISTANCE, pointAt, headingAt, CREEK_X } from './track.js';
+import { track, WORLD_W, WORLD_H, TRACK_HALF, START_DISTANCE, pointAt, headingAt, CREEK_X, BRAKING_ZONES } from './track.js';
 import { CAR_LENGTH, CAR_WIDTH } from './car.js';
 
 export const SAND = '#c08d54';
@@ -102,9 +102,15 @@ function drawBridgeDeck(ctx) {
 
 function drawBushes(ctx) {
   // Fixed decoration, all clear of the asphalt: bushes and tyre stacks.
+  // Positions verified against the centreline (lateral > 140, so no bush
+  // ever sits on the road): the infield is filled, not left as bare dirt.
   const bushes = [
     [300, 300, 46], [2150, 300, 58], [300, 1520, 52], [2200, 1560, 44],
     [1200, 1000, 60], [1500, 1050, 38], [900, 1050, 34], [1850, 1150, 40],
+    [1100, 850, 40], [1400, 1150, 45], [1700, 950, 36], [800, 850, 30],
+    [1000, 1200, 42], [1300, 800, 34], [900, 700, 30], [700, 1000, 36],
+    [1900, 1000, 38], [2100, 1500, 44], [400, 1400, 52], [2200, 400, 46],
+    [1000, 300, 40], [300, 1100, 44],
   ];
   for (const [x, y, r] of bushes) {
     ctx.fillStyle = '#6d6b45';
@@ -117,7 +123,7 @@ function drawBushes(ctx) {
     ctx.fill();
   }
   // Tyre stacks guarding the outside of the hairpin.
-  for (const [x, y] of [[2200, 1180], [2240, 1230], [2160, 1240]]) {
+  for (const [x, y] of [[2200, 1180], [2240, 1230], [2160, 1240], [2150, 700], [1600, 1250]]) {
     ctx.fillStyle = '#241c15';
     ctx.beginPath();
     ctx.arc(x, y, 16, 0, Math.PI * 2);
@@ -127,6 +133,48 @@ function drawBushes(ctx) {
     ctx.arc(x, y, 8, 0, Math.PI * 2);
     ctx.fill();
   }
+  // Dirt mounds in the infield: darker sand, so the middle of the loop
+  // reads as ground with shape, not one flat fill.
+  for (const [x, y, r] of [[1250, 950, 46], [1550, 850, 34], [950, 1150, 40], [1750, 1150, 30], [1150, 700, 28]]) {
+    ctx.fillStyle = SAND_DARK;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * 0.6, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+// Braking-zone entry markers: a red band across the asphalt plus cream
+// chevrons, 250 units before each hard corner. They tell every driver
+// where braking pays — the zone is where a clean entry is earned.
+function drawBrakingZones(ctx) {
+  ctx.save();
+  for (const [from] of BRAKING_ZONES) {
+    const p = pointAt(from);
+    const h = headingAt(from);
+    ctx.save();
+    ctx.translate(p[0], p[1]);
+    ctx.rotate(h);
+    // Red band ACROSS the asphalt (10 units along the road, full width
+    // across it): the line where braking pays.
+    ctx.fillStyle = '#b3372a';
+    ctx.fillRect(-5, -TRACK_HALF, 10, TRACK_HALF * 2);
+    // Cream chevrons just before the band, pointing in the driving
+    // direction: brake here.
+    ctx.strokeStyle = CREAM;
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    for (const y of [-50, 0, 50]) {
+      ctx.beginPath();
+      ctx.moveTo(-34, y - 9);
+      ctx.lineTo(-22, y);
+      ctx.lineTo(-34, y + 9);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
 }
 
 export function buildStaticTrack() {
@@ -154,6 +202,7 @@ export function buildStaticTrack() {
   ctx.setLineDash([26, 34]);
   ctx.stroke(path);
   ctx.setLineDash([]);
+  drawBrakingZones(ctx);
   drawBridgeDeck(ctx);
   drawFinishLine(ctx);
   drawBushes(ctx);
@@ -161,36 +210,68 @@ export function buildStaticTrack() {
 }
 
 export function drawCar(ctx, car, isPlayer) {
+  const L = car.length || CAR_LENGTH;
+  const Wd = car.width || CAR_WIDTH;
   ctx.save();
   ctx.translate(car.x, car.y);
   ctx.rotate(car.angle);
   // Soft shadow under the car, the only shadow in the game.
   ctx.fillStyle = 'rgba(20, 12, 6, 0.35)';
   ctx.beginPath();
-  ctx.ellipse(2, 3, CAR_LENGTH / 2 + 2, CAR_WIDTH / 2 + 2, 0, 0, Math.PI * 2);
+  ctx.ellipse(2, 3, L / 2 + 2, Wd / 2 + 2, 0, 0, Math.PI * 2);
   ctx.fill();
-  // Body.
+  // Body: each rival's silhouette is different, so the field reads at a
+  // glance — hatch (short, round), sedan (long, low), boxy ute (wide,
+  // flat bed), and the player's rally car with its orange stripe.
   ctx.fillStyle = car.color;
-  roundRect(ctx, -CAR_LENGTH / 2, -CAR_WIDTH / 2, CAR_LENGTH, CAR_WIDTH, 7);
+  if (car.body === 'hatch') {
+    roundRect(ctx, -L / 2, -Wd / 2, L, Wd, 10);
+  } else if (car.body === 'sedan') {
+    roundRect(ctx, -L / 2, -Wd / 2, L, Wd, 5);
+  } else {
+    roundRect(ctx, -L / 2, -Wd / 2, L, Wd, 7);
+  }
   ctx.fill();
   ctx.strokeStyle = 'rgba(20, 12, 6, 0.6)';
   ctx.lineWidth = 2;
   ctx.stroke();
-  // Roof and cabin.
+  // Roof and cabin, shaped per body.
   ctx.fillStyle = car.roofColor;
-  roundRect(ctx, -8, -CAR_WIDTH / 2 + 4, 20, CAR_WIDTH - 8, 4);
+  if (car.body === 'hatch') {
+    roundRect(ctx, -L / 2 + 6, -Wd / 2 + 4, L - 14, Wd - 8, 5);
+  } else if (car.body === 'sedan') {
+    roundRect(ctx, -L / 2 + 8, -Wd / 2 + 3, L - 16, Wd - 6, 3);
+  } else if (car.body === 'boxy') {
+    // Ute: cab up front, open bed behind it.
+    roundRect(ctx, L / 2 - 16, -Wd / 2 + 3, 12, Wd - 6, 2);
+    ctx.strokeStyle = 'rgba(20, 12, 6, 0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-L / 2 + 3, -Wd / 2 + 3, L - 22, Wd - 6);
+  } else {
+    roundRect(ctx, -8, -Wd / 2 + 4, 20, Wd - 8, 4);
+  }
   ctx.fill();
   // Windshield.
   ctx.fillStyle = '#2b2620';
-  ctx.fillRect(CAR_LENGTH / 2 - 14, -CAR_WIDTH / 2 + 5, 5, CAR_WIDTH - 10);
+  ctx.fillRect(L / 2 - 14, -Wd / 2 + 5, 5, Wd - 10);
   // Headlights.
   ctx.fillStyle = '#ffe9a8';
-  ctx.fillRect(CAR_LENGTH / 2 - 2, -CAR_WIDTH / 2 + 2, 3, 5);
-  ctx.fillRect(CAR_LENGTH / 2 - 2, CAR_WIDTH / 2 - 7, 3, 5);
+  ctx.fillRect(L / 2 - 2, -Wd / 2 + 2, 3, 5);
+  ctx.fillRect(L / 2 - 2, Wd / 2 - 7, 3, 5);
+  // Brake glow: red light at the rear while the pedal is down, brighter
+  // when the wheels are locked — the frame shows who is braking.
+  if (car.braking || car.lockup) {
+    ctx.fillStyle = car.lockup ? '#ff2e1f' : '#e23b2e';
+    ctx.shadowColor = '#ff2e1f';
+    ctx.shadowBlur = car.lockup ? 14 : 12;
+    ctx.fillRect(-L / 2 - 1, -Wd / 2 + 2, 4, 5);
+    ctx.fillRect(-L / 2 - 1, Wd / 2 - 7, 4, 5);
+    ctx.shadowBlur = 0;
+  }
   // The player's car carries one orange stripe, so it is findable instantly.
   if (isPlayer) {
     ctx.fillStyle = ORANGE;
-    ctx.fillRect(-CAR_LENGTH / 2 + 4, -3, 8, 6);
+    ctx.fillRect(-L / 2 + 4, -3, 8, 6);
   }
   ctx.restore();
 }
@@ -210,7 +291,7 @@ export function drawSkids(ctx, skids) {
   ctx.lineCap = 'round';
   for (const s of skids) {
     ctx.strokeStyle = `rgba(24, 16, 10, ${s.alpha})`;
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.moveTo(s.x1, s.y1);
     ctx.lineTo(s.x2, s.y2);
@@ -222,9 +303,9 @@ export function drawSkids(ctx, skids) {
 export function drawDust(ctx, particles) {
   ctx.save();
   for (const p of particles) {
-    ctx.fillStyle = `rgba(214, 178, 128, ${p.life * 0.45})`;
+    ctx.fillStyle = `rgba(214, 178, 128, ${p.life * 0.6})`;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size * (1.6 - p.life * 0.6), 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, p.size * (1.8 - p.life * 0.6), 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();

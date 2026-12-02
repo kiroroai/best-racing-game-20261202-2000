@@ -42,9 +42,12 @@ let messageUntil = 0;
 let skids = [];
 let dust = [];
 let frameCount = 0;
+// Overview framing: the camera scale fills the frame width with the world,
+// and the vertical centre sits on the track (445–1465), so the whole loop
+// is visible with no letterbox bars on either side.
 let camX = WORLD_W / 2;
-let camY = WORLD_H / 2;
-let camScale = 0.42;
+let camY = 955;
+let camScale = W / WORLD_W;
 let camOverview = false;
 let menuButtons = null;
 let resultButtons = null;
@@ -106,11 +109,15 @@ function autoInput(car, time) {
   while (steer > Math.PI) steer -= Math.PI * 2;
   while (steer < -Math.PI) steer += Math.PI * 2;
   steer = Math.max(-1, Math.min(1, steer / 0.9));
-  // Brake early for a hard turn ahead, like the rivals do.
+  // Brake early for a hard turn ahead, like the rivals do. Corner speeds
+  // follow the same grip rule as the rivals (player grip 8.0: hard
+  // 240+8x16=368, medium 360+8x12=456): the staged player is a decent
+  // driver who brakes for the entry and carries speed through the corner,
+  // not a backmarker crawling at 300.
   const turn = Math.abs(turnAhead(car.trackDistance, 260));
   let targetSpeed = 560;
-  if (turn > 0.55) targetSpeed = 300;
-  else if (turn > 0.3) targetSpeed = 420;
+  if (turn > 0.55) targetSpeed = 368;
+  else if (turn > 0.3) targetSpeed = 456;
   return {
     throttle: car.speed < targetSpeed ? 1 : 0,
     brake: car.speed > targetSpeed + 30 ? 1 : 0,
@@ -137,7 +144,7 @@ function stepRace(dt, playerInput) {
   }
   rivals.forEach((r, i) => {
     const gap = progressOf(playerProgress, player) - progressOf(rivalProgress[i], r.car);
-    const events = r.update(dt, gap, raceTime);
+    const events = r.update(dt, gap, raceTime, rivalProgress[i].lap);
     recordMarks(r.car, events, dt);
     advanceProgress(rivalProgress[i], r.car, raceTime);
     if (rivalProgress[i].lap > LAPS && !rivalProgress[i].finished) {
@@ -159,7 +166,7 @@ function recordMarks(car, events, dt) {
     const wheels = car.rearWheels();
     const prev = car._prevWheels || wheels;
     wheels.forEach((w, i) => {
-      skids.push({ x1: prev[i][0], y1: prev[i][1], x2: w[0], y2: w[1], alpha: 0.7 });
+      skids.push({ x1: prev[i][0], y1: prev[i][1], x2: w[0], y2: w[1], alpha: 0.85 });
     });
     if (skids.length > 900) skids.splice(0, skids.length - 900);
     car._prevWheels = wheels;
@@ -168,19 +175,19 @@ function recordMarks(car, events, dt) {
   }
   if (events.dust || events.skid) {
     const [rx, ry] = car.rearAxle();
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       dust.push({
-        x: rx + (Math.random() - 0.5) * 20,
-        y: ry + (Math.random() - 0.5) * 20,
-        vx: (Math.random() - 0.5) * 40,
-        vy: (Math.random() - 0.5) * 40,
+        x: rx + (Math.random() - 0.5) * 24,
+        y: ry + (Math.random() - 0.5) * 24,
+        vx: (Math.random() - 0.5) * 50,
+        vy: (Math.random() - 0.5) * 50,
         life: 1,
-        size: 5 + Math.random() * 7,
+        size: 7 + Math.random() * 9,
       });
     }
     if (dust.length > 240) dust.splice(0, dust.length - 240);
   }
-  for (const s of skids) s.alpha -= dt * 0.02;
+  for (const s of skids) s.alpha -= dt * 0.012;
   skids = skids.filter((s) => s.alpha > 0.03);
   for (const p of dust) {
     p.life -= dt * 0.9;
@@ -249,6 +256,27 @@ function finishRace(standings) {
 // ?shot=1..4 renders a real frame of the game after driving it forward with
 // the same autopilot the rivals use, so every screenshot is the game itself
 // playing, not a posed mockup.
+//
+// Honest timers: shots 2–4 first drive one real lap from the grid (the
+// warm-up), so TIME and Best lap are numbers the game actually drove —
+// never a staged 00:02.2 with a `--:--` best lap. The warm-up lap is kept
+// across the teleport; only the staged finish crossing is excluded from the
+// best lap, because that crossing is a partial lap.
+function warmUp() {
+  placeOnGrid();
+  state = 'racing';
+  raceTime = 0;
+  lapStartTime = 0;
+  bestLap = 0;
+  playerLap = 1;
+  // Drive until lap 2 (one real lap done, best lap set), at most 20 s.
+  for (let s = 0; s < 20; s++) {
+    simulate(1.0);
+    if (playerProgress.lap >= 2) break;
+  }
+  return bestLap;
+}
+
 function stageShot(n) {
   camOverview = n === 1;
   if (n === 1) {
@@ -261,67 +289,88 @@ function stageShot(n) {
     simulate(26);
     playerLap = Math.min(playerProgress.lap, LAPS);
   } else if (n === 2) {
-    // Hairpin: rolling start just before the right-hand hairpin, then a
-    // hard left steer through the entry so the player lays real skid marks.
-    placeAtDistance(track.length * 0.10);
+    // Hairpin: warm up one real lap, then a rolling start just before the
+    // right-hand hairpin with the field tight. The player brakes for the
+    // entry and holds the brake through the frame (brake glow and skid
+    // marks), and Raka locks up and runs wide off the racing line.
+    // The frame is frozen after staging, so the glow is caught mid-brake.
+    warmUp();
+    placeAtDistance(track.length * 0.10, 2, 30, 8);
     giveSpeed(player, 420);
+    // Raka enters faster (450) and locks up for 1.8 s — longer than the
+    // staged sim — so in the frozen frame he is still locked, glowing,
+    // and well wide of the racing line on the sand.
+    giveSpeed(rivals[2].car, 450);
+    rivals[2].forceLockup(raceTime, 1.8);
     state = 'racing';
-    raceTime = 0;
-    lapStartTime = 0;
-    simulate(2.0, (t) => (t >= 0.4 && t < 1.1 ? { throttle: 1, brake: 0, steer: -1 } : autoInput(player, t)));
+    const t0 = raceTime;
+    simulate(1.2, (t) => {
+      const e = t - t0;
+      if (e >= 0.3) return { throttle: 0, brake: 1, steer: -1 };
+      return autoInput(player, t);
+    });
     playerLap = Math.min(playerProgress.lap, LAPS);
   } else if (n === 3) {
-    // Top straight past the bridge: flat out, the field bunched and close.
-    placeAtDistance(track.length * 0.40);
+    // Top straight past the bridge: warm up one real lap, then flat out
+    // with the field bunched and close, each rival visibly a different car.
+    warmUp();
+    placeAtDistance(track.length * 0.40, 2);
     state = 'racing';
-    raceTime = 0;
-    lapStartTime = 0;
     simulate(1.2);
     playerLap = Math.min(playerProgress.lap, LAPS);
   } else {
-    // Finish: lap 3, just short of the line, then drive across it.
-    placeAtDistance(track.length - 260);
-    playerProgress.lap = LAPS;
+    // Finish: warm up one real lap, then lap 3, just short of the line,
+    // with the rivals dropped well back so the player crosses clearly
+    // ahead. The staged crossing is a partial lap, so it must not set a
+    // best lap: the warm-up best lap is restored instead.
+    const warmBest = warmUp();
+    placeAtDistance(track.length - 260, LAPS, 110, 45);
     playerProgress.checkpoint = CHECKPOINTS.length;
-    rivalProgress.forEach((p) => { p.lap = LAPS; p.checkpoint = CHECKPOINTS.length; });
+    rivalProgress.forEach((p) => { p.checkpoint = CHECKPOINTS.length; });
     state = 'racing';
-    raceTime = 0;
-    lapStartTime = 0;
-    simulate(1.2);
+    simulate(0.8);
     // Match the lap counter to the staged progress so the live loop does
     // not "complete" the same lap again and invent a best lap from it.
     playerLap = playerProgress.lap;
     lapStartTime = raceTime;
-    // The staged crossing is a partial lap, so it must not set a best lap:
-    // no full lap was driven in this run, and the HUD says so honestly.
-    bestLap = 0;
+    bestLap = warmBest;
     showMessage('FINISH', '', '#ff6a1f', 3);
   }
   camX = player.x;
   camY = player.y;
-  // Follow-cam zoom for the close shots; the cover keeps the overview.
-  if (n > 1) camScale = 0.75;
+  // Follow-cam zoom for the close shots; the cover keeps the overview,
+  // centred on the track (not on the player) so the whole loop is in frame.
+  if (n > 1) {
+    camScale = 0.75;
+  } else {
+    camX = WORLD_W / 2;
+    camY = 955;
+    camScale = W / WORLD_W;
+  }
+  // The staged frame is frozen, so the live camera clamp never runs:
+  // clamp here, or the view overflows the world into dark background.
+  clampCameraToWorld();
 }
 
-function placeAtDistance(d) {
+function placeAtDistance(d, lap = 1, gap = 46, speedStep = 12) {
   const lanes = [-52, -18, 18, 52];
   const cars = [player, ...rivals.map((r) => r.car)];
   cars.forEach((car, i) => {
-    const dist = d - i * 46;
+    const dist = d - i * gap;
     const p = pointAt(dist);
     const h = headingAt(dist);
     const nx = -Math.sin(h);
     const ny = Math.cos(h);
     car.place(p[0] + nx * lanes[i], p[1] + ny * lanes[i], h);
     // Rolling start so the staged frame shows the field racing, not parked.
-    giveSpeed(car, 400 - i * 12);
+    giveSpeed(car, 400 - i * speedStep);
   });
   playerProgress.prevDist = player.trackDistance;
-  playerProgress.lap = 1;
+  playerProgress.lap = lap;
   playerProgress.checkpoint = 0;
   rivals.forEach((r, i) => {
     rivalProgress[i].prevDist = r.car.trackDistance;
-    rivalProgress[i].lap = 1;
+    rivalProgress[i].lap = lap;
     rivalProgress[i].checkpoint = 0;
   });
   skids = [];
@@ -356,7 +405,7 @@ function simulate(seconds, playerInputFn) {
     }
     rivals.forEach((r, i) => {
       const gap = progressOf(playerProgress, player) - progressOf(rivalProgress[i], r.car);
-      const events = r.update(dt, gap, raceTime);
+      const events = r.update(dt, gap, raceTime, rivalProgress[i].lap);
       recordMarks(r.car, events, dt);
       advanceProgress(rivalProgress[i], r.car, raceTime);
     });
@@ -365,11 +414,20 @@ function simulate(seconds, playerInputFn) {
 
 // --- camera ----------------------------------------------------------------
 
+// Keep the view inside the world: outside it there is only the page
+// background, and the road must stay in frame.
+function clampCameraToWorld() {
+  const vw = W / camScale;
+  const vh = H / camScale;
+  camX = vw >= WORLD_W ? WORLD_W / 2 : Math.max(vw / 2, Math.min(WORLD_W - vw / 2, camX));
+  camY = vh >= WORLD_H ? WORLD_H / 2 : Math.max(vh / 2, Math.min(WORLD_H - vh / 2, camY));
+}
+
 function updateCamera(dt) {
   if (camOverview) {
     camX = WORLD_W / 2;
-    camY = WORLD_H / 2;
-    camScale = Math.min(W / WORLD_W, H / WORLD_H);
+    camY = 955;
+    camScale = W / WORLD_W;
     return;
   }
   const look = 0.35;
@@ -382,12 +440,7 @@ function updateCamera(dt) {
   // stays visible: 0.82 in the corners, 0.64 flat out.
   const speedFactor = Math.min(1, Math.abs(player.speed) / 560);
   camScale += ((0.82 - speedFactor * 0.18) - camScale) * Math.min(1, dt * 2);
-  // Keep the view inside the world: outside it there is only the page
-  // background, and the road must stay in frame.
-  const vw = W / camScale;
-  const vh = H / camScale;
-  camX = vw >= WORLD_W ? WORLD_W / 2 : Math.max(vw / 2, Math.min(WORLD_W - vw / 2, camX));
-  camY = vh >= WORLD_H ? WORLD_H / 2 : Math.max(vh / 2, Math.min(WORLD_H - vh / 2, camY));
+  clampCameraToWorld();
 }
 
 // --- frame -----------------------------------------------------------------
@@ -409,6 +462,10 @@ function update(dt) {
   if (input.pressed('m') && !update._mPrev) audio.toggleMute();
   update._mPrev = input.pressed('m');
 
+  // Screenshot staging (?shot=N): the frame is the staged state, frozen —
+  // the brake glow, the lock-up and the positions are exactly what was
+  // staged, not whatever the autopilot does in the next second.
+  if (shot) return;
   if (state === 'menu') {
     if (menuButtons && click) {
       const b = menuButtons.startBtn;

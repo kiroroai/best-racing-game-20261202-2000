@@ -148,6 +148,33 @@ export function startPose(laneOffset) {
   return { x: p[0] + nx * laneOffset, y: p[1] + ny * laneOffset, angle: h };
 }
 
+// Hard-corner entries (track distance), from the curvature scan: the
+// right-hand hairpin sweep starts at 400, the left S-curve at 2550, and
+// the bottom-left turn at 3250. A braking zone is the 250 units before
+// each entry: brake there and the corner pays you back.
+export const CORNER_ENTRIES = [400, 2550, 3250];
+export const BRAKING_ZONES = CORNER_ENTRIES.map((e) => [e - 250, e]);
+
+// Distance (normalised into one lap) -> braking zone or null.
+export function inBrakingZone(distance) {
+  const d = ((distance % track.length) + track.length) % track.length;
+  for (const [from, to] of BRAKING_ZONES) {
+    if (d >= from && d <= to) return [from, to];
+  }
+  return null;
+}
+
+// Absolute progress (may exceed one lap) -> absolute distance of the next
+// corner entry at or after it.
+export function nextCornerAfter(progress) {
+  const lap = Math.floor(progress / track.length);
+  const inLap = progress - lap * track.length;
+  for (const e of CORNER_ENTRIES) {
+    if (e >= inLap) return lap * track.length + e;
+  }
+  return (lap + 1) * track.length + CORNER_ENTRIES[0];
+}
+
 // Checkpoints at quarter laps, in driving order. A lap counts only when the
 // car crosses them in order, so cutting a corner cannot skip a lap.
 export const CHECKPOINTS = [0.25, 0.5, 0.75].map((f) => f * track.length);
