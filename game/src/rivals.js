@@ -1,16 +1,23 @@
-// rivals.js — three AI rivals that stay in the fight the whole race.
-// v2: the three cars are no longer the same car in different paint. Each
-// one has its own handling profile AND its own silhouette, so the field is
-// decided by driving, not by rubber-banding:
+// rivals.js — five AI rivals that stay in the fight the whole race.
+// v3: the field grows from 4 cars to 6, and the two new cars are real
+// drivers, not paint swaps. Each one has its own handling profile AND its
+// own silhouette, so the field is decided by driving, not by rubber-banding:
 //   Sari — hatchback, high grip, low top speed: wins the corners.
 //   Bimo — sedan, high top speed, low grip: wins the straights.
 //   Raka — boxy ute, balanced: quick everywhere, best nowhere.
-// Each rival also makes a real mistake about once a lap: it locks up
-// before a corner and runs wide, so overtaking chances are earned, not
-// handed out by the rubber band (which stays small and capped).
+//   Dini — coupe, fast and nervous: quickest on a clean lap, loses time
+//     whenever it has to brake twice for the same corner.
+//   Agus — estate wagon, heavy and steady: slowest on one lap, never
+//     makes an unforced mistake, so he is always there at the end.
+// Mistakes are emergent in v3, not scheduled: at every hard-corner entry
+// a rival rolls against its entry speed, so a lock-up is something the
+// driving caused (too fast into the braking zone), not a script that fires
+// once a lap. Rivals also fight each other: each one holds its own line
+// through the corners and moves off it to pass a slower car ahead, so the
+// back of the field is a race, not a procession.
 
 import { Car } from './car.js';
-import { pointAt, headingAt, turnAhead, track, nextCornerAfter } from './track.js';
+import { pointAt, headingAt, turnAhead, track, CORNER_ENTRIES } from './track.js';
 
 const RIVAL_DEFS = [
   {
@@ -24,6 +31,14 @@ const RIVAL_DEFS = [
   {
     color: '#b06a52', roof: '#8a4f3c', skill: 0.89, name: 'Raka',
     profile: { topSpeed: 565, accel: 640, grip: 8.0, steerRate: 2.6, driftGrip: 2.4, length: 46, width: 28, body: 'boxy' },
+  },
+  {
+    color: '#d9a441', roof: '#a87f2e', skill: 0.95, name: 'Dini',
+    profile: { topSpeed: 590, accel: 660, grip: 7.4, steerRate: 3.0, driftGrip: 2.1, length: 48, width: 22, body: 'coupe' },
+  },
+  {
+    color: '#5f7a6e', roof: '#46604f', skill: 0.86, name: 'Agus',
+    profile: { topSpeed: 540, accel: 580, grip: 8.6, steerRate: 2.5, driftGrip: 2.6, length: 52, width: 24, body: 'estate' },
   },
 ];
 
@@ -49,20 +64,24 @@ export class Rival {
     this.wobble = Math.random() * Math.PI * 2;
     this.index = index;
     this.rng = makeRng(1234 + index * 777);
-    this.mistakeAt = Infinity; // absolute progress of the next lock-up
+    // Each rival holds its own line through the corners: a fixed lateral
+    // offset from the centreline, seeded per rival, so the field does not
+    // drive one single line. Agus, the steady one, holds the middle.
+    this.lineOffset = def.name === 'Agus' ? 0 : (this.rng() - 0.5) * 90;
     this.lockupUntil = -1;
+    this.prevProgress = 0;
   }
 
   place(x, y, angle) {
     this.car.place(x, y, angle);
-    // First mistake at the next hard corner after the start, so every race
-    // has one early: the field is never decided by the grid alone.
-    // Progress starts at ~track.length - 40 (the grid sits just before the
-    // line), so the target is an absolute progress past the line.
+    // Fresh seeded stream per race: the mistake rolls below are repeatable
+    // in sequence, so the same race plays the same mistakes.
     this.rng = makeRng(1234 + this.index * 777);
-    this.mistakeAt = nextCornerAfter(track.length - 40 + 200 + this.rng() * 600);
+    // Skip the constructor's line-offset roll so the stream lines up.
+    this.rng();
     this.lockupUntil = -1;
     this.car.lockup = false;
+    this.prevProgress = (track.length - 40);
   }
 
   // Force a lock-up right now (screenshot staging only). dur is how long
@@ -76,7 +95,9 @@ export class Rival {
   // playerGap: player track progress minus this rival's, in world units.
   // Positive means the player is ahead. lap is this rival's current lap,
   // tracked by the race loop (the class does not own the lap count).
-  update(dt, playerGap, time, lap) {
+  // traffic: [{ progress, speed, lateral }] for every other car on track,
+  // so rivals fight each other instead of only chasing the player.
+  update(dt, playerGap, time, lap, traffic) {
     const car = this.car;
     const progress = (lap - 1) * track.length + car.trackDistance;
 
@@ -85,22 +106,28 @@ export class Rival {
     // scrubs speed on the dirt, and the driver behind gets a real chance.
     if (time < this.lockupUntil) {
       car.lockup = true;
+      this.prevProgress = progress;
       return car.update({ throttle: 0, brake: 1, steer: 0 }, dt);
     }
     if (car.lockup) car.lockup = false;
-    if (progress >= this.mistakeAt) {
-      this.lockupUntil = time + 0.9;
-      car.lockup = true;
-      // Next mistake at a corner roughly a lap from now.
-      this.mistakeAt = nextCornerAfter(progress + track.length * (0.85 + this.rng() * 0.5));
-      return car.update({ throttle: 0, brake: 1, steer: 0 }, dt);
+    // Emergent, not scheduled: at every hard-corner entry the rival rolls
+    // against its entry speed. Coming in too hot is what locks the wheels;
+    // a careful entry almost never does. Agus (skill 0.86, steady) rolls
+    // with a lower base chance, so his mistakes are rare by character.
+    for (const entry of CORNER_ENTRIES) {
+      const absEntry = (lap - 1) * track.length + entry;
+      if (this.prevProgress < absEntry && progress >= absEntry) {
+        const over = Math.max(0, Math.min(1, (Math.abs(car.speed) - 300) / 300));
+        const base = this.name === 'Agus' ? 0.06 : 0.15;
+        if (this.rng() < base + 0.45 * over) {
+          this.lockupUntil = time + 0.9;
+          car.lockup = true;
+          this.prevProgress = progress;
+          return car.update({ throttle: 0, brake: 1, steer: 0 }, dt);
+        }
+      }
     }
-
-    const ahead = 90 + Math.abs(car.speed) * 0.32;
-    const target = pointAt(car.trackDistance + ahead);
-    const desired = Math.atan2(target[1] - car.y, target[0] - car.x);
-    let steer = angleDiff(desired, car.angle) / 0.9;
-    steer = Math.max(-1, Math.min(1, steer));
+    this.prevProgress = progress;
 
     // Brake early for a hard turn ahead — and the corner speed now depends
     // on grip, so the hatch carries speed where the sedan has to lift.
@@ -115,7 +142,33 @@ export class Rival {
     else if (playerGap < -500) targetSpeed *= 0.9;
     else if (playerGap < -250) targetSpeed *= 0.95;
 
-    // A little human wobble so the three rivals do not drive one line.
+    // Traffic: a slower car directly ahead is something to pass, not to
+    // queue behind. Move to the side with room and carry a little extra
+    // speed while alongside; otherwise hold this rival's own line.
+    let lineOffset = this.lineOffset;
+    if (traffic) {
+      let ahead = null;
+      for (const t of traffic) {
+        const gap = t.progress - progress;
+        if (gap > 10 && gap < 170 && (!ahead || gap < ahead.gap)) ahead = { gap, ...t };
+      }
+      if (ahead && ahead.speed < targetSpeed) {
+        lineOffset = ahead.lateral >= car.lateral ? -55 : 55;
+        targetSpeed *= 1.04;
+      }
+    }
+
+    const ahead = 90 + Math.abs(car.speed) * 0.32;
+    const targetD = car.trackDistance + ahead;
+    const target = pointAt(targetD);
+    const h = headingAt(targetD);
+    const nx = -Math.sin(h);
+    const ny = Math.cos(h);
+    const desired = Math.atan2(target[1] + ny * lineOffset - car.y, target[0] + nx * lineOffset - car.x);
+    let steer = angleDiff(desired, car.angle) / 0.9;
+    steer = Math.max(-1, Math.min(1, steer));
+
+    // A little human wobble so the five rivals do not drive one line.
     const wob = Math.sin(time * 0.7 + this.wobble) * 0.08;
     steer = Math.max(-1, Math.min(1, steer + wob));
 

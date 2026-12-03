@@ -1,26 +1,39 @@
-// track.js — Mudlight Rally track: one closed loop, built from control points
-// with a Catmull-Rom spline. Purpose: a shape you can remember (hairpin on the
-// right, an S-curve on the left, a plank bridge over a creek on the top straight)
-// and a progress model the race logic trusts: every car is measured by its
-// distance along the centreline, never by raw x/y.
+// track.js — Mudlight Rally v3 track: a FOLDED circuit, built from control
+// points with a Catmull-Rom spline. Purpose: a shape you can remember, with
+// a detour hairpin that juts into the infield (the fold), a chicane where the
+// track dives in and back out, a hairpin on the right, an S-curve on the
+// left, a fast sweeper and a plank bridge over a creek on the top straight.
+// Progress is measured by distance along the centreline, never by raw x/y.
+// v3 replaces the v2 simple loop: the lap is ~35% longer (4889 units) so
+// best laps run ~14 s instead of ~10 s, and the fold gives the race two
+// hairpins, a chicane and an S-curve instead of one of each.
 
 export const WORLD_W = 2400;
 export const WORLD_H = 1700;
 export const TRACK_HALF = 85;
 
 // Control points, driving order. Start/finish sits on the bottom straight.
+// The fold: after the bottom straight the road turns up into a tight
+// hairpin (points 3-6) and comes back down to rejoin the straight, so the
+// circuit reads as folded, not a plain oval.
 const CONTROL = [
-  [1350, 1380],
-  [1800, 1380],
-  [2050, 1240],
-  [2100, 950],
-  [1920, 680],
-  [1480, 540],
-  [1000, 530],
-  [640, 640],
-  [470, 900],
-  [570, 1180],
-  [800, 1340],
+  [600, 1420],
+  [1250, 1430],
+  [1500, 1380],
+  [1560, 1150],
+  [1700, 1000],
+  [1850, 1180],
+  [1900, 1400],
+  [2100, 1280],
+  [2160, 1050],
+  [2050, 820],
+  [1780, 650],
+  [1400, 580],
+  [1000, 560],
+  [720, 660],
+  [540, 880],
+  [500, 1150],
+  [580, 1330],
 ];
 
 export const SAMPLE_COUNT = 1600;
@@ -148,11 +161,12 @@ export function startPose(laneOffset) {
   return { x: p[0] + nx * laneOffset, y: p[1] + ny * laneOffset, angle: h };
 }
 
-// Hard-corner entries (track distance), from the curvature scan: the
-// right-hand hairpin sweep starts at 400, the left S-curve at 2550, and
-// the bottom-left turn at 3250. A braking zone is the 250 units before
-// each entry: brake there and the corner pays you back.
-export const CORNER_ENTRIES = [400, 2550, 3250];
+// Hard-corner entries (track distance), from the curvature scan of the v3
+// fold (track length 4889): the detour entry turns at ~700, the detour
+// hairpin tip at ~1100, the right-hand hairpin at ~1650, the S-curve on
+// the left at ~3600, and the bottom-left close at ~4600. A braking zone is
+// the 250 units before each entry: brake there and the corner pays you back.
+export const CORNER_ENTRIES = [700, 1100, 1650, 3600, 4600];
 export const BRAKING_ZONES = CORNER_ENTRIES.map((e) => [e - 250, e]);
 
 // Distance (normalised into one lap) -> braking zone or null.

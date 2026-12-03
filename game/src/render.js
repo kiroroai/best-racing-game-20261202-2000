@@ -84,9 +84,10 @@ function drawCreek(ctx) {
 
 function drawBridgeDeck(ctx) {
   // Plank deck over the track where it crosses the creek, painted after the
-  // asphalt so it sits on top of the road, not under it.
+  // asphalt so it sits on top of the road, not under it. The v3 top
+  // straight crosses x=1480 at y=589, so the deck sits there.
   ctx.save();
-  ctx.translate(CREEK_X, 540);
+  ctx.translate(CREEK_X, 589);
   ctx.fillStyle = WOOD;
   ctx.fillRect(-46, -TRACK_HALF - 6, 92, TRACK_HALF * 2 + 12);
   ctx.strokeStyle = '#5d3d22';
@@ -102,14 +103,16 @@ function drawBridgeDeck(ctx) {
 
 function drawBushes(ctx) {
   // Fixed decoration, all clear of the asphalt: bushes and tyre stacks.
-  // Positions verified against the centreline (lateral > 140, so no bush
-  // ever sits on the road): the infield is filled, not left as bare dirt.
+  // Positions verified against the v3 centreline (lateral > 140, so no
+  // bush ever sits on the road): the infield is filled, not left as bare
+  // dirt. The fold moved the road, so the v2 positions that landed on the
+  // detour or the new right hairpin were moved out of the way.
   const bushes = [
-    [300, 300, 46], [2150, 300, 58], [300, 1520, 52], [2200, 1560, 44],
-    [1200, 1000, 60], [1500, 1050, 38], [900, 1050, 34], [1850, 1150, 40],
-    [1100, 850, 40], [1400, 1150, 45], [1700, 950, 36], [800, 850, 30],
-    [1000, 1200, 42], [1300, 800, 34], [900, 700, 30], [700, 1000, 36],
-    [1900, 1000, 38], [2100, 1500, 44], [400, 1400, 52], [2200, 400, 46],
+    [300, 300, 46], [2150, 300, 58], [380, 1520, 52], [2200, 1560, 44],
+    [1200, 1000, 60], [1250, 850, 38], [900, 1050, 34], [2250, 1450, 40],
+    [1100, 850, 40], [1350, 1180, 45], [1500, 850, 36], [800, 850, 30],
+    [1000, 1200, 42], [1300, 800, 34], [650, 420, 30], [700, 1000, 36],
+    [1950, 980, 38], [2100, 1500, 44], [2200, 400, 46],
     [1000, 300, 40], [300, 1100, 44],
   ];
   for (const [x, y, r] of bushes) {
@@ -122,8 +125,10 @@ function drawBushes(ctx) {
     ctx.arc(x - r * 0.25, y - r * 0.25, r * 0.55, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Tyre stacks guarding the outside of the hairpin.
-  for (const [x, y] of [[2200, 1180], [2240, 1230], [2160, 1240], [2150, 700], [1600, 1250]]) {
+  // Tyre stacks guarding the outside of the hairpins: three on the
+  // outside of the new right hairpin, one on the outside of the detour
+  // hairpin tip, one on the outside of the sweeper.
+  for (const [x, y] of [[2280, 980], [2300, 1060], [2290, 1160], [1900, 900], [2150, 700]]) {
     ctx.fillStyle = '#241c15';
     ctx.beginPath();
     ctx.arc(x, y, 16, 0, Math.PI * 2);
@@ -135,7 +140,7 @@ function drawBushes(ctx) {
   }
   // Dirt mounds in the infield: darker sand, so the middle of the loop
   // reads as ground with shape, not one flat fill.
-  for (const [x, y, r] of [[1250, 950, 46], [1550, 850, 34], [950, 1150, 40], [1750, 1150, 30], [1150, 700, 28]]) {
+  for (const [x, y, r] of [[1250, 950, 46], [1550, 850, 34], [950, 1150, 40], [1350, 800, 30], [1150, 760, 28]]) {
     ctx.fillStyle = SAND_DARK;
     ctx.globalAlpha = 0.55;
     ctx.beginPath();
@@ -222,12 +227,26 @@ export function drawCar(ctx, car, isPlayer) {
   ctx.fill();
   // Body: each rival's silhouette is different, so the field reads at a
   // glance — hatch (short, round), sedan (long, low), boxy ute (wide,
-  // flat bed), and the player's rally car with its orange stripe.
+  // flat bed), coupe (sleek, low nose), estate wagon (long roof), and the
+  // player's rally car with its orange stripe.
   ctx.fillStyle = car.color;
   if (car.body === 'hatch') {
     roundRect(ctx, -L / 2, -Wd / 2, L, Wd, 10);
   } else if (car.body === 'sedan') {
     roundRect(ctx, -L / 2, -Wd / 2, L, Wd, 5);
+  } else if (car.body === 'coupe') {
+    // Sleek coupe: rounded nose, tapered tail.
+    ctx.beginPath();
+    ctx.moveTo(-L / 2 + 4, -Wd / 2);
+    ctx.lineTo(L / 2 - 8, -Wd / 2);
+    ctx.quadraticCurveTo(L / 2 + 2, -Wd / 2, L / 2 + 2, 0);
+    ctx.quadraticCurveTo(L / 2 + 2, Wd / 2, L / 2 - 8, Wd / 2);
+    ctx.lineTo(-L / 2 + 4, Wd / 2);
+    ctx.quadraticCurveTo(-L / 2 - 3, 0, -L / 2 + 4, -Wd / 2);
+    ctx.closePath();
+  } else if (car.body === 'estate') {
+    // Long wagon: square tail, full-length roof line.
+    roundRect(ctx, -L / 2, -Wd / 2, L, Wd, 3);
   } else {
     roundRect(ctx, -L / 2, -Wd / 2, L, Wd, 7);
   }
@@ -241,6 +260,12 @@ export function drawCar(ctx, car, isPlayer) {
     roundRect(ctx, -L / 2 + 6, -Wd / 2 + 4, L - 14, Wd - 8, 5);
   } else if (car.body === 'sedan') {
     roundRect(ctx, -L / 2 + 8, -Wd / 2 + 3, L - 16, Wd - 6, 3);
+  } else if (car.body === 'coupe') {
+    // Low cabin set back from the long nose.
+    roundRect(ctx, -L / 2 + 4, -Wd / 2 + 3, L - 20, Wd - 6, 6);
+  } else if (car.body === 'estate') {
+    // Wagon roof runs nearly the whole car.
+    roundRect(ctx, -L / 2 + 4, -Wd / 2 + 3, L - 10, Wd - 6, 2);
   } else if (car.body === 'boxy') {
     // Ute: cab up front, open bed behind it.
     roundRect(ctx, L / 2 - 16, -Wd / 2 + 3, 12, Wd - 6, 2);

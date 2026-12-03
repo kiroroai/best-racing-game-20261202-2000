@@ -172,11 +172,11 @@ export function drawMenu(ctx, mouse) {
   ctx.fillText('MUDLIGHT RALLY', W / 2, 210);
   ctx.fillStyle = CREAM;
   ctx.font = '400 24px system-ui, sans-serif';
-  ctx.fillText('A dusk rally on dirt and asphalt. Three laps, three rivals.', W / 2, 262);
+  ctx.fillText('A dusk rally on dirt and asphalt. Three laps, five rivals.', W / 2, 262);
   ctx.font = '400 19px system-ui, sans-serif';
   ctx.fillStyle = '#d9c9a3';
-  ctx.fillText('Arrows or WASD to drive. Brake early for the hairpin,', W / 2, 330);
-  ctx.fillText('cut the S-curve on the left, and mind the plank bridge.', W / 2, 358);
+  ctx.fillText('Arrows or WASD to drive. Brake early for the hairpins,', W / 2, 330);
+  ctx.fillText('cut the chicane in the dip, and mind the plank bridge.', W / 2, 358);
   ctx.fillText('A lap counts only after every checkpoint. First across the line wins.', W / 2, 386);
   const startBtn = { x: W / 2 - 130, y: 440, w: 260, h: 64 };
   button(ctx, startBtn, 'START RACE', inside(startBtn, mouse.x, mouse.y));

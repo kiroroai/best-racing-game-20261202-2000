@@ -14,7 +14,7 @@ import { drawHud, drawMenu, drawResults, drawLights } from './hud.js';
 const W = 1280;
 const H = 720;
 const LAPS = 3;
-const RACERS = 4;
+const RACERS = 6;
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -85,17 +85,33 @@ function progressOf(p, car) {
   return (p.lap - 1) * track.length + car.trackDistance;
 }
 
+// Traffic for rival i: every other car on track (player included), as
+// progress/speed/lateral triples, so rivals can fight each other for
+// position instead of only chasing the player.
+function trafficFor(i) {
+  const all = [
+    { progress: progressOf(playerProgress, player), speed: player.speed, lateral: player.lateral },
+    ...rivals.map((r, j) => ({
+      progress: progressOf(rivalProgress[j], r.car),
+      speed: r.car.speed,
+      lateral: r.car.lateral,
+    })),
+  ];
+  return all.filter((_, j) => j !== i + 1);
+}
+
 const playerProgress = makeProgress();
 const rivalProgress = rivals.map(() => makeProgress());
 
 // --- staging ---------------------------------------------------------------
 
 function placeOnGrid() {
-  const lanes = [-52, -18, 18, 52];
+  // Six cars on the grid: four across the front row, two behind them.
+  const lanes = [-63, -21, 21, 63];
   const cars = [player, ...rivals.map((r) => r.car)];
   cars.forEach((car, i) => {
-    const pose = startPose(lanes[i]);
-    car.place(pose.x - Math.cos(pose.angle) * (i < 2 ? 0 : 70), pose.y - Math.sin(pose.angle) * (i < 2 ? 0 : 70), pose.angle);
+    const pose = startPose(lanes[i % 4]);
+    car.place(pose.x - Math.cos(pose.angle) * (i < 4 ? 0 : 70), pose.y - Math.sin(pose.angle) * (i < 4 ? 0 : 70), pose.angle);
   });
   playerProgress.prevDist = player.trackDistance;
   rivals.forEach((r, i) => { rivalProgress[i].prevDist = r.car.trackDistance; });
@@ -144,7 +160,7 @@ function stepRace(dt, playerInput) {
   }
   rivals.forEach((r, i) => {
     const gap = progressOf(playerProgress, player) - progressOf(rivalProgress[i], r.car);
-    const events = r.update(dt, gap, raceTime, rivalProgress[i].lap);
+    const events = r.update(dt, gap, raceTime, rivalProgress[i].lap, trafficFor(i));
     recordMarks(r.car, events, dt);
     advanceProgress(rivalProgress[i], r.car, raceTime);
     if (rivalProgress[i].lap > LAPS && !rivalProgress[i].finished) {
@@ -269,8 +285,9 @@ function warmUp() {
   lapStartTime = 0;
   bestLap = 0;
   playerLap = 1;
-  // Drive until lap 2 (one real lap done, best lap set), at most 20 s.
-  for (let s = 0; s < 20; s++) {
+  // Drive until lap 2 (one real lap done, best lap set), at most 40 s.
+  // The v3 lap is ~14 s, so the cap leaves room for a slow first lap.
+  for (let s = 0; s < 40; s++) {
     simulate(1.0);
     if (playerProgress.lap >= 2) break;
   }
@@ -289,13 +306,15 @@ function stageShot(n) {
     simulate(26);
     playerLap = Math.min(playerProgress.lap, LAPS);
   } else if (n === 2) {
-    // Hairpin: warm up one real lap, then a rolling start just before the
-    // right-hand hairpin with the field tight. The player brakes for the
-    // entry and holds the brake through the frame (brake glow and skid
-    // marks), and Raka locks up and runs wide off the racing line.
-    // The frame is frozen after staging, so the glow is caught mid-brake.
+    // Detour hairpin (the fold): warm up one real lap, then a rolling
+    // start just before the hairpin tip with the field tight. The player
+    // brakes for the entry and holds the brake through the frame (brake
+    // glow and skid marks), and Raka locks up and runs wide off the
+    // racing line. The frame is frozen after staging, so the glow is
+    // caught mid-brake. The detour hairpin entry is at 1100; the braking
+    // zone starts at 850.
     warmUp();
-    placeAtDistance(track.length * 0.10, 2, 30, 8);
+    placeAtDistance(850, 2, 30, 8);
     giveSpeed(player, 420);
     // Raka enters faster (450) and locks up for 1.8 s — longer than the
     // staged sim — so in the frozen frame he is still locked, glowing,
@@ -311,12 +330,14 @@ function stageShot(n) {
     });
     playerLap = Math.min(playerProgress.lap, LAPS);
   } else if (n === 3) {
-    // Top straight past the bridge: warm up one real lap, then flat out
-    // with the field bunched and close, each rival visibly a different car.
+    // Top straight over the plank bridge: warm up one real lap, then flat
+    // out with the six-car field bunched and close, each rival visibly a
+    // different car. The bridge crossing is at 3210; a short 0.6 s roll
+    // from 3000 puts the field on the bridge in the frozen frame.
     warmUp();
-    placeAtDistance(track.length * 0.40, 2);
+    placeAtDistance(3000, 2);
     state = 'racing';
-    simulate(1.2);
+    simulate(0.6);
     playerLap = Math.min(playerProgress.lap, LAPS);
   } else {
     // Finish: warm up one real lap, then lap 3, just short of the line,
@@ -353,7 +374,7 @@ function stageShot(n) {
 }
 
 function placeAtDistance(d, lap = 1, gap = 46, speedStep = 12) {
-  const lanes = [-52, -18, 18, 52];
+  const lanes = [-63, -21, 21, 63];
   const cars = [player, ...rivals.map((r) => r.car)];
   cars.forEach((car, i) => {
     const dist = d - i * gap;
@@ -361,7 +382,7 @@ function placeAtDistance(d, lap = 1, gap = 46, speedStep = 12) {
     const h = headingAt(dist);
     const nx = -Math.sin(h);
     const ny = Math.cos(h);
-    car.place(p[0] + nx * lanes[i], p[1] + ny * lanes[i], h);
+    car.place(p[0] + nx * lanes[i % 4], p[1] + ny * lanes[i % 4], h);
     // Rolling start so the staged frame shows the field racing, not parked.
     giveSpeed(car, 400 - i * speedStep);
   });
@@ -405,7 +426,7 @@ function simulate(seconds, playerInputFn) {
     }
     rivals.forEach((r, i) => {
       const gap = progressOf(playerProgress, player) - progressOf(rivalProgress[i], r.car);
-      const events = r.update(dt, gap, raceTime, rivalProgress[i].lap);
+      const events = r.update(dt, gap, raceTime, rivalProgress[i].lap, trafficFor(i));
       recordMarks(r.car, events, dt);
       advanceProgress(rivalProgress[i], r.car, raceTime);
     });

@@ -4,7 +4,7 @@
 
 # Mudlight Rally
 
-A top-down 2D rally racer for the [make.fun best racing game competition](https://make.fun/c/best-racing-game-20261202-2000). Three laps around a dusk dirt-and-asphalt loop with a hairpin, an S-curve and a plank bridge over a creek, against three rivals who stay in the fight to the line.
+A top-down 2D rally racer for the [make.fun best racing game competition](https://make.fun/c/best-racing-game-20261202-2000). Three laps around a folded dusk dirt-and-asphalt circuit with a detour hairpin, a chicane, an S-curve and a plank bridge over a creek, against five rivals who stay in the fight to the line.
 
 ## How to play
 
@@ -18,8 +18,8 @@ Open `game/index.html` in a desktop browser (or serve `game/` with any static se
 
 ## What is in the race
 
-- A recognizable loop: hairpin on the right, S-curve on the left, plank bridge over a creek on the top straight, checkered start and finish line.
-- Three AI rivals (Sari, Bimo, Raka) who follow the racing line, brake for corners and rubber-band gently so the field stays close for the whole race.
+- A recognizable folded circuit: a detour hairpin jutting into the infield, a chicane, an S-curve on the left, a hairpin on the right, a plank bridge over a creek on the top straight, checkered start and finish line.
+- Five AI rivals (Sari, Bimo, Raka, Dini, Agus), each with its own handling profile and silhouette, who hold their own lines, pass slower cars ahead, and lock up when they enter a corner too hot — so overtaking chances are earned, not scripted.
 - Live HUD: lap counter, race position, speed in km/h, race timer, best lap and a minimap with every car on it.
 - Start lights (3-2-1-GO), skid marks, dust, speed lines at full throttle, and a results screen with the standings.
 
